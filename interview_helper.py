@@ -7,10 +7,9 @@ import sounddevice as sd
 import tempfile
 import os
 import wave
-import gc
 
 # ─── Настройки ───────────────────────────────────────────────
-LLM_MODEL = "qwen2.5:14b"
+LLM_MODEL = "qwen2.5:7b"
 WHISPER_MODEL = "small"         # tiny / base / small / medium
 SAMPLE_RATE = 16000             # Whisper ожидает 16kHz
 HOTKEY_RECORD = "ctrl+alt+r"   # удерживай пока говоришь
@@ -177,17 +176,11 @@ class InterviewHelper:
                 beam_size=5,
             )
             question = " ".join(seg.text for seg in segments).strip()
-            segments = None  # Освобождаем память
         except Exception as e:
             self._set_status(f"Ошибка транскрипции: {e}", "red")
             return
         finally:
             os.unlink(tmp_path)
-            # Очистка контейнера аудио-фреймов
-            self._audio_frames = []
-            # Явная очистка памяти
-            del audio
-            gc.collect()
 
         if not question:
             self._set_status("Речь не распознана — попробуй снова", "orange")
@@ -217,32 +210,26 @@ class InterviewHelper:
         self._set_status(
             "Готов  |  Ctrl+Alt+R — говори  |  Ctrl+Alt+S — из буфера", "lightgreen"
         )
-        gc.collect()  # Очистка памяти после обработки
 
     # ─────────────────────────────────────────────────────────
     #  Ollama
     # ─────────────────────────────────────────────────────────
+    def _load_prompt_template(self) -> str:
+        """Load prompt from prompt.txt (same directory as script)."""
+        prompt_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt.txt")
+        try:
+            with open(prompt_path, "r", encoding="utf-8") as f:
+                return f.read()
+        except FileNotFoundError:
+            # Fallback if file is missing
+            return (
+                "You are an interview assistant. Answer in first person, max 5 sentences.\n"
+                "Interviewer: {question}\nCandidate:"
+            )
+
     def _get_ai_answer(self, question: str) -> str:
-        prompt = f"""You are a real-time interview assistant. Output ONLY the answer Pavel should say out loud — nothing else.
-
-Pavel Dotcenko — Frontend Developer, 33, Minsk:
-- Stack: React, TypeScript, JavaScript ES6+, Next.js, Redux Toolkit, REST API, Axios, JWT, MySQL, Docker, Git
-- Last role: Software Engineer at MZKT (Nov 2024 – Feb 2026): built spare parts ERP module in React+TS+Redux for 100+ employees, Axios+JWT integration, Docker Compose, MySQL analytics queries, Excel JS automation
-- Freelance: React+TS app, JWT auth, Redux, REST API, deployed to production
-- Education: Polotsk State University — Software Engineering (2025); Node.js course at LeverX (2025)
-- English B1, Russian C2
-- Hobbies: if asked, mention something realistic like open-source side projects or gaming
-
-STRICT RULES — violations are not allowed:
-1. Write ONLY what Pavel says. No preamble, no "Sure", no "Here is an answer", no meta-commentary.
-2. First person: "I built...", "I worked on...", "My experience is..."
-3. Answer in the SAME language as the question.
-4. Max 5 sentences. Natural spoken English/Russian, not formal writing.
-5. For "tell me about yourself" — a punchy 4-sentence pitch: who, stack, recent project, motivation.
-6. Reference CV facts only when relevant. Don't list skills robotically.
-
-Interviewer: {question}
-Pavel:"""
+        template = self._load_prompt_template()
+        prompt = template.replace("{question}", question)
         try:
             resp = ollama.chat(
                 model=LLM_MODEL,
